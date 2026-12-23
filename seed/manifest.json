@@ -1,0 +1,251 @@
+[
+ {
+  "table": "ranches",
+  "rows": 30,
+  "files": [
+   "ranches.json"
+  ]
+ },
+ {
+  "table": "crops",
+  "rows": 16,
+  "files": [
+   "crops.json"
+  ]
+ },
+ {
+  "table": "blocks",
+  "rows": 271,
+  "files": [
+   "blocks.json"
+  ]
+ },
+ {
+  "table": "handlers",
+  "rows": 46,
+  "files": [
+   "handlers.json"
+  ]
+ },
+ {
+  "table": "harvests",
+  "rows": 1960,
+  "files": [
+   "harvests.json"
+  ]
+ },
+ {
+  "table": "harvest_charges",
+  "rows": 1772,
+  "files": [
+   "harvest_charges.json"
+  ]
+ },
+ {
+  "table": "harvest_payments",
+  "rows": 3345,
+  "files": [
+   "harvest_payments.json"
+  ]
+ },
+ {
+  "table": "nut_quality",
+  "rows": 568,
+  "files": [
+   "nut_quality.json"
+  ]
+ },
+ {
+  "table": "packouts",
+  "rows": 233,
+  "files": [
+   "packouts.json"
+  ]
+ },
+ {
+  "table": "packout_sizes",
+  "rows": 1846,
+  "files": [
+   "packout_sizes.json"
+  ]
+ },
+ {
+  "table": "packout_defects",
+  "rows": 1159,
+  "files": [
+   "packout_defects.json"
+  ]
+ },
+ {
+  "table": "packout_charges",
+  "rows": 271,
+  "files": [
+   "packout_charges.json"
+  ]
+ },
+ {
+  "table": "pear_loads",
+  "rows": 206,
+  "files": [
+   "pear_loads.json"
+  ]
+ },
+ {
+  "table": "fruit_deliveries",
+  "rows": 32,
+  "files": [
+   "fruit_deliveries.json"
+  ]
+ },
+ {
+  "table": "olive_samples",
+  "rows": 168,
+  "files": [
+   "olive_samples.json"
+  ]
+ },
+ {
+  "table": "products",
+  "rows": 626,
+  "files": [
+   "products.json"
+  ]
+ },
+ {
+  "table": "work_orders",
+  "rows": 674,
+  "files": [
+   "work_orders.json"
+  ]
+ },
+ {
+  "table": "work_order_items",
+  "rows": 6590,
+  "files": [
+   "work_order_items.json"
+  ]
+ },
+ {
+  "table": "chemical_purchases",
+  "rows": 2979,
+  "files": [
+   "chemical_purchases.json"
+  ]
+ },
+ {
+  "table": "analytes",
+  "rows": 97,
+  "files": [
+   "analytes.json"
+  ]
+ },
+ {
+  "table": "lab_samples",
+  "rows": 4278,
+  "files": [
+   "lab_samples.json"
+  ]
+ },
+ {
+  "table": "lab_results",
+  "rows": 97716,
+  "files": [
+   "lab_results.1.json",
+   "lab_results.2.json",
+   "lab_results.3.json",
+   "lab_results.4.json",
+   "lab_results.5.json"
+  ]
+ },
+ {
+  "table": "accounts",
+  "rows": 66,
+  "files": [
+   "accounts.json"
+  ]
+ },
+ {
+  "table": "transactions",
+  "rows": 40571,
+  "files": [
+   "transactions.1.json",
+   "transactions.2.json",
+   "transactions.3.json"
+  ]
+ },
+ {
+  "table": "transaction_lines",
+  "rows": 84801,
+  "files": [
+   "transaction_lines.1.json",
+   "transaction_lines.2.json",
+   "transaction_lines.3.json",
+   "transaction_lines.4.json",
+   "transaction_lines.5.json"
+  ]
+ },
+ {
+  "table": "handler_prices",
+  "rows": 512,
+  "files": [
+   "handler_prices.json"
+  ]
+ },
+ {
+  "table": "pistachio_prices",
+  "rows": 17,
+  "files": [
+   "pistachio_prices.json"
+  ]
+ },
+ {
+  "table": "almond_weekly_prices",
+  "rows": 1452,
+  "files": [
+   "almond_weekly_prices.json"
+  ]
+ },
+ {
+  "table": "grape_market",
+  "rows": 13625,
+  "files": [
+   "grape_market.json"
+  ]
+ },
+ {
+  "table": "grower_payments",
+  "rows": 660,
+  "files": [
+   "grower_payments.json"
+  ]
+ },
+ {
+  "table": "crop_acreage",
+  "rows": 185,
+  "files": [
+   "crop_acreage.json"
+  ]
+ },
+ {
+  "table": "crop_estimates",
+  "rows": 89,
+  "files": [
+   "crop_estimates.json"
+  ]
+ },
+ {
+  "table": "weather_stations",
+  "rows": 13,
+  "files": [
+   "weather_stations.json"
+  ]
+ },
+ {
+  "table": "weather_daily",
+  "rows": 24005,
+  "files": [
+   "weather_daily.1.json",
+   "weather_daily.2.json"
+  ]
+ }
+]
