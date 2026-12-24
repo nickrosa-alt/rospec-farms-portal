@@ -68,6 +68,13 @@ const one = r => { if (!r.data || !r.data.length) throw new Error('Nothing was c
 export async function update(table, id, v) { return changed(one(await call(`${table}?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify(v), headers: { prefer: 'return=representation' } }))); }
 export async function remove(table, id) { return changed(one(await call(`${table}?id=eq.${id}`, { method: 'DELETE', headers: { prefer: 'return=representation' } }))); }
 
+/** Sends a question to the add-on's server function and hands back each progress line as it arrives. */
+export async function askAI(body, on) {
+  const t = await token(); if (!t) throw new Error('Sign in to ask a question.'); let r; try { r = await fetch((C.askUrl || C.supabaseUrl + '/functions/v1/ask'), { method: 'POST', headers: { apikey: C.supabaseKey, authorization: 'Bearer ' + t, 'content-type': 'application/json' }, body: JSON.stringify(body) }); } catch { throw new Error('Can’t reach the AI service. Check your connection and try again.'); }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.message || 'The AI service didn’t respond. Try again.'); }
+  const rd = r.body.getReader(), dec = new TextDecoder(); let buf = ''; for (;;) { const { value, done } = await rd.read(); buf += done ? dec.decode() : dec.decode(value, { stream: true }); const l = buf.split('\n'); buf = l.pop(); for (const x of l) if (x.trim()) on(JSON.parse(x)); if (done) { if (buf.trim()) on(JSON.parse(buf)); return; } }
+}
+
 // ---- dialogs and messages ----
 export function toast(t) { document.querySelectorAll('.toast').forEach(x => x.remove()); const e = h('div', { class: 'toast', role: 'status' }, t); (document.querySelector('dialog[open]:last-of-type') || document.body).append(e); setTimeout(() => e.remove(), 3600); }
 export function dialog(title, body, foot, { small, sub, onclose } = {}) {
