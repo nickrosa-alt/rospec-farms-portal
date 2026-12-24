@@ -69,13 +69,13 @@ def reservoirs():
     assert len(rows) >= 8, got; save('reservoirs', dict(average_years=f'{first}–{TODAY.year - 1}', rows=rows)); return got
 
 def snow():
-    raw = fetch('https://cdec.water.ca.gov/reportapp/javareports?name=DLYSWEQ', timeout=90).decode('utf-8', 'replace'); t = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', raw))); rows = []; at = None; seen = []
+    raw = fetch('https://cdec.water.ca.gov/reportapp/javareports?name=DLYSWEQ', timeout=90).decode('utf-8', 'replace'); t = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', raw))); rows = []; at = None
     names = [('NORTH', 'Northern Sierra'), ('CENTRAL', 'Central Sierra'), ('SOUTH', 'Southern Sierra'), ('STATE', 'Statewide')]
     for m, (key, name) in zip(re.finditer(r'(?i)percent of (?:normal|average)[^\d%]{0,60}?(\d+)\s*%', t), names):   # the report lists the regions in this order
-        g = t[at or max(0, m.start() - 420):m.end()]; at = m.end(); seen.append(g[-420:]); assert key in g.upper(), ('order changed', key, g[-300:])
-        g = g[g.upper().rindex(key):] if key != 'STATE' else g; w = re.search(r'(?i)(?:equivalent|equivalents)[^\d]{0,40}(\d+(?:\.\d+)?)', g); apr = re.search(r'(?i)april 1[^\d%]{0,40}(\d+)\s*%', g); d = re.search(r'(?i)data (?:as of|for)[^\d]{0,12}(\d{1,2}[/-]\w+[/-]\d{2,4}|[A-Z][a-z]+ \d{1,2},? \d{4})', g)
-        rows.append(dict(name=name, pct_normal=int(m[1]), inches=number(w[1]) if w else None, pct_april1=int(apr[1]) if apr else None, date=d[1] if d else None))
-    assert len(rows) == 4, (len(rows), t[-1500:]); save('snow', dict(checked=str(TODAY), rows=rows)); return dict(rows=rows, seen=seen)
+        g = t[at or max(0, m.start() - 420):m.end()]; at = m.end(); assert key in g.upper(), ('order changed', key, g[-300:])
+        g = g[g.upper().rindex(key):] if key != 'STATE' else g; w = re.search(r'(?i)(?:equivalent|equivalents)[^\d]{0,40}(\d+(?:\.\d+)?)', g); apr = re.search(r'(?i)april 1[^\d%]{0,40}(\d+)\s*%', g)
+        rows.append(dict(name=name, pct_normal=int(m[1]), inches=number(w[1]) if w else None, pct_april1=int(apr[1]) if apr else None))
+    assert len(rows) == 4, (len(rows), t[-1500:]); d = re.search(r'Report generated: ([A-Z][a-z]+ \d{1,2}, \d{4})', t); save('snow', dict(date=str(dt.datetime.strptime(d[1], '%B %d, %Y').date()) if d else None, rows=rows)); return {r['name']: r['pct_normal'] for r in rows}
 
 def normals():
     use = {}; out = {}
@@ -100,7 +100,7 @@ def forecast():
     old = load('forecast') or {}; out = {}
     for n, (s, f, la, lo, *_) in COUNTIES.items():
         url = (old.get('counties', {}).get(n) or {}).get('url') or js(f'https://api.weather.gov/points/{la},{lo}')['properties']['forecast']
-        p = js(url)['properties']['periods']; out[n] = dict(url=url, periods=[[x['startTime'], x['name'], x['isDaytime'], x['temperature'], (x.get('probabilityOfPrecipitation') or {}).get('value') or 0, x.get('windSpeed'), x['shortForecast']] for x in p]); time.sleep(.5)
+        p = js(url)['properties']['periods']; out[n] = dict(url=url, at=[la, lo], periods=[[x['startTime'], x['name'], x['isDaytime'], x['temperature'], (x.get('probabilityOfPrecipitation') or {}).get('value') or 0, x.get('windSpeed'), x['shortForecast']] for x in p]); time.sleep(.5)
     save('forecast', dict(fetched=NOW.isoformat(timespec='minutes'), columns=['start', 'name', 'day', 'temp_f', 'rain_pct', 'wind', 'summary'], counties=out)); return f'{len(out)} counties'
 
 def costs():
@@ -122,7 +122,20 @@ def costs():
         d += [[f"{x['year']}-{x['period'][1:]}-01", number(x['value'])] for x in q.get('Results', {}).get('series', [{}])[0].get('data', []) if x['period'] != 'M13']; out[k] = [list(x) for x in sorted({tuple(x) for x in d if x[1]})]; assert len(out[k]) > 20, (k, r.get('message'))
     save('costs', out); return {k: (len(v), v[-1]) for k, v in out.items()}
 
-CROPS = {'ALMONDS', 'PISTACHIOS', 'WALNUTS', 'GRAPES', 'APPLES', 'CHERRIES', 'PEARS', 'KIWIFRUIT', 'OLIVES', 'ORANGES', 'LEMONS', 'TANGERINES', 'PEACHES', 'NECTARINES', 'PLUMS'}
+# Portal crop: area, yield series in order of preference (with the factor into the portal's unit), price series, price factor, price unit.
+# Crops the portal tracks in bins have no yield here, because a bin has no fixed weight.
+USDA = {
+ 'Almonds': ('CA', ['ALMONDS, UTILIZED - YIELD, MEASURED IN LB / ACRE', 'ALMONDS, UTILIZED, SHELLED - YIELD, MEASURED IN LB / ACRE'], 1, 'ALMONDS - PRICE RECEIVED, MEASURED IN $ / LB', 1, 'lb'),
+ 'Pistachios': ('CA', ['PISTACHIOS, UTILIZED - YIELD, MEASURED IN LB / ACRE', 'PISTACHIOS, UTILIZED, IN SHELL - YIELD, MEASURED IN LB / ACRE'], 1, 'PISTACHIOS - PRICE RECEIVED, MEASURED IN $ / LB', 1, 'lb'),
+ 'Walnuts': ('CA', ['WALNUTS, ENGLISH, UTILIZED, IN SHELL - YIELD, MEASURED IN TONS / ACRE'], 2000, 'WALNUTS, ENGLISH - PRICE RECEIVED, MEASURED IN $ / TON', 1 / 2000, 'lb'),
+ 'Cherries': ('WA', ['CHERRIES, SWEET - YIELD, MEASURED IN TONS / ACRE'], 2000, 'CHERRIES, SWEET - PRICE RECEIVED, MEASURED IN $ / TON', 1 / 2000, 'lb'),
+ 'Wine Grapes': ('CA', ['GRAPES, WINE TYPE - YIELD, MEASURED IN TONS / ACRE'], 1, 'GRAPES, WINE TYPE - PRICE RECEIVED, MEASURED IN $ / TON', 1, 'ton'),
+ 'Pears': ('CA', ['PEARS - YIELD, MEASURED IN TONS / ACRE'], 1, 'PEARS - PRICE RECEIVED, MEASURED IN $ / TON', 1, 'ton'),
+ 'Olives': ('CA', ['OLIVES - YIELD, MEASURED IN TONS / ACRE'], 1, 'OLIVES - PRICE RECEIVED, MEASURED IN $ / TON', 1, 'ton'),
+ 'Apples': ('WA', [], 1, 'APPLES - PRICE RECEIVED, MEASURED IN $ / LB', 1, 'lb'), 'Kiwis': ('CA', [], 1, 'KIWIFRUIT - PRICE RECEIVED, MEASURED IN $ / TON', 1, 'ton'),
+ 'Mandarins': ('CA', [], 1, 'TANGERINES - PRICE RECEIVED, MEASURED IN $ / BOX, PHD EQUIV', 1, 'box'), 'Oranges': ('CA', [], 1, 'ORANGES - PRICE RECEIVED, MEASURED IN $ / BOX, PHD EQUIV', 1, 'box'), 'Lemons': ('CA', [], 1, 'LEMONS - PRICE RECEIVED, MEASURED IN $ / BOX, PHD EQUIV', 1, 'box'),
+ 'Peaches': ('CA', [], 1, 'PEACHES - PRICE RECEIVED, MEASURED IN $ / TON', 1, 'ton'), 'Nectarines': ('CA', [], 1, 'NECTARINES - PRICE RECEIVED, MEASURED IN $ / TON', 1, 'ton'), 'Plum': ('CA', [], 1, 'PLUMS - PRICE RECEIVED, MEASURED IN $ / TON', 1, 'ton')}
+WANT = {(a, x) for a, y, _, pr, *_ in USDA.values() for x in [*y, pr]}
 def usda():
     base = 'https://www.nass.usda.gov/datasets/'; page = ''; tried = []; old = load('usda')
     for u in (base, base.rstrip('/'), base + 'index.php'):
@@ -132,21 +145,27 @@ def usda():
     links += ['https://www.nass.usda.gov/sites/default/files/datasets/qs.crops_20261121.txt.gz'] + [base + f'qs.crops_{d}.txt.gz' for d in days] + [f'https://www.nass.usda.gov/sites/default/files/datasets/qs.crops_{d}.txt.gz' for d in days]; url = None
     for u in links:
         f = re.search(r'(\d{8})', u)[1]
-        if old and old.get('file') == f: return f'already have {f}'
+        if old and old.get('file') == f and 'crops' in old: return f'already have {f}'
         try: urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': UA}, method='HEAD'), timeout=60).close(); url = u; break
         except Exception as e: tried.append(f'{e} at {u}')
-    assert url, tried[:8]; rows = []; seen = 0
+    assert url, tried[:8]; rows = {}; seen = 0
     with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': UA}), timeout=300) as r, gzip.open(r, 'rt', encoding='utf-8', errors='replace', newline='') as g:
         h = g.readline().rstrip('\r\n').split('\t'); ix = {n: i for i, n in enumerate(h)}
         I = [ix[n] for n in ('SOURCE_DESC', 'COMMODITY_DESC', 'STATISTICCAT_DESC', 'AGG_LEVEL_DESC', 'STATE_ALPHA', 'YEAR', 'FREQ_DESC', 'REFERENCE_PERIOD_DESC', 'CLASS_DESC', 'UTIL_PRACTICE_DESC', 'SHORT_DESC', 'UNIT_DESC', 'VALUE', 'DOMAIN_DESC')]
         for line in g:
             seen += 1; c = line.rstrip('\r\n').split('\t')
-            if len(c) < len(h) or c[I[0]] != 'SURVEY' or c[I[1]] not in CROPS or c[I[2]] not in ('YIELD', 'PRICE RECEIVED', 'PRODUCTION', 'AREA BEARING'): continue
-            if not (c[I[3]] == 'STATE' and c[I[4]] in ('CA', 'WA') or c[I[3]] == 'NATIONAL') or int(c[I[5]]) < 2012 or c[I[6]] != 'ANNUAL' or c[I[13]] != 'TOTAL': continue
+            if len(c) < len(h) or c[I[0]] != 'SURVEY' or c[I[3]] != 'STATE' or (c[I[4]], c[I[10]]) not in WANT or int(c[I[5]]) < 2012 or c[I[6]] != 'ANNUAL' or c[I[13]] != 'TOTAL' or c[I[7]] not in ('YEAR', 'MARKETING YEAR'): continue
             v = number(c[I[12]])
-            if v is not None: rows.append([c[I[4]] if c[I[3]] == 'STATE' else 'US', int(c[I[5]]), c[I[1]], c[I[2]], c[I[7]], c[I[10]], c[I[11]], v])
-    assert len(rows) > 200, (seen, len(rows)); save('usda', dict(file=f, columns=['area', 'year', 'commodity', 'stat', 'period', 'series', 'unit', 'value'], rows=sorted(rows, key=str))); return f'{f}: {len(rows)} of {seen} rows'
+            if v is not None: rows[c[I[4]], c[I[10]], int(c[I[5]])] = v
+    crops = {}
+    for name, (area, ys, yf, pr, pf, unit) in USDA.items():
+        y = {}; [y.setdefault(k[2], round(v * yf, 2)) for sr in ys for k, v in sorted(rows.items()) if k[:2] == (area, sr)]; p = {k[2]: round(v * pf, 4) for k, v in rows.items() if k[:2] == (area, pr)}
+        crops[name] = dict(area={'CA': 'California', 'WA': 'Washington'}[area], **{'yield': sorted(y.items()), 'price': sorted(p.items()), 'price_unit': unit})
+    short = [n for n, c in crops.items() if len(c['price']) < 8 or (USDA[n][1] and len(c['yield']) < 8)]; assert not short, ('too few years', short)
+    save('usda', dict(file=f, crops=crops)); return f'{f}: {len(rows)} figures from {seen} rows'
 
+for junk in ('snow_debug.txt',):
+    if os.path.exists(os.path.join(OUT, junk)): os.remove(os.path.join(OUT, junk))
 old = load('status') or {}; status = {}
 only = set(sys.argv[1:])
 for name, fn in dict(forecast=forecast, drought=drought, reservoirs=reservoirs, snow=snow, normals=normals, costs=costs, usda=usda).items():
