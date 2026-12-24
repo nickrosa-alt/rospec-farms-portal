@@ -1,0 +1,21 @@
+# Downloads free public farm data once a day and saves it in public/. Uses no passwords and never touches the database.
+name: Refresh public farm data
+on:
+  schedule:
+    - cron: '40 12 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: public-data
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 jobs/fetch_public.py
+      - run: |
+          git config user.name "public-data job"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public
+          git diff --cached --quiet || { git commit -m "Refresh public farm data"; git pull --rebase; git push; }
