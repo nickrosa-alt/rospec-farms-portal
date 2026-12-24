@@ -17,12 +17,14 @@ COUNTIES = {
  'San Joaquin': ('CA', '06077', 37.95, -121.25, ['SCK']), 'San Luis Obispo': ('CA', '06079', 35.65, -120.65, ['PRB']), 'Stanislaus': ('CA', '06099', 37.55, -120.90, ['MOD']),
  'Tehama': ('CA', '06103', 40.05, -122.15, ['RBL']), 'Tulare': ('CA', '06107', 36.15, -119.35, ['VIS', 'FAT']), 'Yakima': ('WA', '53077', 46.45, -120.35, ['YKM'])}
 
+STATIONS = {'CIC': 'Chico', 'OVE': 'Oroville', 'FAT': 'Fresno', 'RBL': 'Red Bluff', 'BFL': 'Bakersfield', 'HJO': 'Hanford', 'MAE': 'Madera', 'MCE': 'Merced', 'SNS': 'Salinas', 'SAC': 'Sacramento', 'SCK': 'Stockton', 'PRB': 'Paso Robles', 'MOD': 'Modesto', 'VIS': 'Visalia', 'YKM': 'Yakima'}
+
 def fetch(url, data=None, headers=None, timeout=60, tries=3):
     for i in range(tries):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, data=data, headers={'User-Agent': UA, **(headers or {})}), timeout=timeout) as r: return r.read()
-        except Exception:
-            if i == tries - 1: raise
+        except Exception as e:
+            if i == tries - 1: raise RuntimeError(f'{e} at {url[:200]}') from e
             time.sleep(4 * (i + 1))
 def js(url, data=None, headers=None, **k): return json.loads(fetch(url, data, {'Accept': 'application/json', **(headers or {})}, **k))
 def save(name, obj): 
@@ -67,10 +69,13 @@ def reservoirs():
     assert len(rows) >= 8, got; save('reservoirs', dict(average_years=f'{first}–{TODAY.year - 1}', rows=rows)); return got
 
 def snow():
-    raw = fetch('https://cdec.water.ca.gov/reportapp/javareports?name=DLYSWEQ', timeout=90).decode('utf-8', 'replace'); t = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', raw)))
-    out = {}; parts = re.split(r'(?i)\b(NORTH|CENTRAL|SOUTH|STATE(?:WIDE)?(?: SUMMARY)?)\b(?=[^%]{0,160}Data (?:as of|For))', t); names = {'N': 'Northern Sierra', 'C': 'Central Sierra', 'S': 'Southern Sierra'}
-    for m in re.finditer(r'(?i)percent of (?:normal|average)[^\d%]{0,60}?(\d+)\s*%', t): out.setdefault('raw', []).append([m.start(), int(m[1])])
-    open(os.path.join(OUT, 'snow_debug.txt'), 'w').write(t[:6000]); assert out, 'no percentages found'; return out
+    raw = fetch('https://cdec.water.ca.gov/reportapp/javareports?name=DLYSWEQ', timeout=90).decode('utf-8', 'replace'); t = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', raw))); rows = []; at = None; seen = []
+    names = [('NORTH', 'Northern Sierra'), ('CENTRAL', 'Central Sierra'), ('SOUTH', 'Southern Sierra'), ('STATE', 'Statewide')]
+    for m, (key, name) in zip(re.finditer(r'(?i)percent of (?:normal|average)[^\d%]{0,60}?(\d+)\s*%', t), names):   # the report lists the regions in this order
+        g = t[at or max(0, m.start() - 420):m.end()]; at = m.end(); seen.append(g[-420:]); assert key in g.upper(), ('order changed', key, g[-300:])
+        g = g[g.upper().rindex(key):] if key != 'STATE' else g; w = re.search(r'(?i)(?:equivalent|equivalents)[^\d]{0,40}(\d+(?:\.\d+)?)', g); apr = re.search(r'(?i)april 1[^\d%]{0,40}(\d+)\s*%', g); d = re.search(r'(?i)data (?:as of|for)[^\d]{0,12}(\d{1,2}[/-]\w+[/-]\d{2,4}|[A-Z][a-z]+ \d{1,2},? \d{4})', g)
+        rows.append(dict(name=name, pct_normal=int(m[1]), inches=number(w[1]) if w else None, pct_april1=int(apr[1]) if apr else None, date=d[1] if d else None))
+    assert len(rows) == 4, (len(rows), t[-1500:]); save('snow', dict(checked=str(TODAY), rows=rows)); return dict(rows=rows, seen=seen)
 
 def normals():
     use = {}; out = {}
@@ -83,7 +88,11 @@ def normals():
                 out[sid] = dict(name=(r.get('meta') or {}).get('name', sid).title(), rows=[[x[0]] + [f(v) for v in x[1:]] for x in r.get('data', [])]) if 'data' in r else dict(error=str(r)[:200])
             o = out[sid]
             if o.get('rows') and sum(x[2] is not None for x in o['rows']) >= 12 and sum(x[1] is not None for x in o['rows']) >= 18: use[n] = sid; break
-    keep = {k: v for k, v in out.items() if k in use.values()}; info = {n: use.get(n) for n in COUNTIES}
+    keep = {k: v for k, v in out.items() if k in use.values()}; y0 = TODAY.year if TODAY.month >= 10 else TODAY.year - 1
+    for sid, v in keep.items():   # rain since October 1, against the 1991-2020 normal for the same dates
+        v['name'] = STATIONS.get(sid, v['name']); q = dict(sid=sid, sdate=str(TODAY - dt.timedelta(days=6)), edate=str(TODAY - dt.timedelta(days=1)), elems=[dict(name='pcpn', interval='dly', duration='std', season_start='10-01', reduce='sum', maxmissing=5, prec=2), dict(name='pcpn', interval='dly', duration='std', season_start='10-01', reduce='sum', maxmissing=5, prec=2, normal='1')])
+        r = js('https://data.rcc-acis.org/StnData', json.dumps(q).encode(), {'Content-Type': 'application/json'}); z = [[x[0], number(x[1]), number(x[2])] for x in r.get('data', []) if number(x[1]) is not None and number(x[2]) is not None]; v['season'] = z[-1] if z else None
+    info = dict(use=use, season={k: v['season'] for k, v in keep.items()})
     assert len(use) >= 10, {k: (v.get('error') or len(v['rows'])) for k, v in out.items()}
     save('normals', dict(columns=['month', 'rain', 'rain_normal', 'high', 'high_normal', 'low', 'low_normal'], county_station=use, stations=keep)); return info
 
@@ -115,9 +124,18 @@ def costs():
 
 CROPS = {'ALMONDS', 'PISTACHIOS', 'WALNUTS', 'GRAPES', 'APPLES', 'CHERRIES', 'PEARS', 'KIWIFRUIT', 'OLIVES', 'ORANGES', 'LEMONS', 'TANGERINES', 'PEACHES', 'NECTARINES', 'PLUMS'}
 def usda():
-    page = fetch('https://www.nass.usda.gov/datasets/').decode('utf-8', 'replace'); f = sorted(set(re.findall(r'[^"\'\s>]*qs\.crops_(\d{8})\.txt\.gz', page)))[-1]; old = load('usda')
-    if old and old.get('file') == f: return f'already have {f}'
-    url = re.search(r'href="([^"]*qs\.crops_' + f + r'\.txt\.gz)"', page)[1]; url = urllib.parse.urljoin('https://www.nass.usda.gov/datasets/', url); rows = []; seen = 0
+    base = 'https://www.nass.usda.gov/datasets/'; page = ''; tried = []; old = load('usda')
+    for u in (base, base.rstrip('/'), base + 'index.php'):
+        try: page = fetch(u, tries=1).decode('utf-8', 'replace'); break
+        except Exception as e: tried.append(str(e))
+    links = sorted({urllib.parse.urljoin(base, html.unescape(x)) for x in re.findall(r'href="([^"]*qs\.crops_\d{8}\.txt\.gz[^"]*)"', page)}, key=lambda x: re.search(r'(\d{8})', x)[1], reverse=True); days = [(TODAY - dt.timedelta(days=i)).strftime('%Y%m%d') for i in range(12)]
+    links += ['https://www.nass.usda.gov/sites/default/files/datasets/qs.crops_20261121.txt.gz'] + [base + f'qs.crops_{d}.txt.gz' for d in days] + [f'https://www.nass.usda.gov/sites/default/files/datasets/qs.crops_{d}.txt.gz' for d in days]; url = None
+    for u in links:
+        f = re.search(r'(\d{8})', u)[1]
+        if old and old.get('file') == f: return f'already have {f}'
+        try: urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': UA}, method='HEAD'), timeout=60).close(); url = u; break
+        except Exception as e: tried.append(f'{e} at {u}')
+    assert url, tried[:8]; rows = []; seen = 0
     with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': UA}), timeout=300) as r, gzip.open(r, 'rt', encoding='utf-8', errors='replace', newline='') as g:
         h = g.readline().rstrip('\r\n').split('\t'); ix = {n: i for i, n in enumerate(h)}
         I = [ix[n] for n in ('SOURCE_DESC', 'COMMODITY_DESC', 'STATISTICCAT_DESC', 'AGG_LEVEL_DESC', 'STATE_ALPHA', 'YEAR', 'FREQ_DESC', 'REFERENCE_PERIOD_DESC', 'CLASS_DESC', 'UTIL_PRACTICE_DESC', 'SHORT_DESC', 'UNIT_DESC', 'VALUE', 'DOMAIN_DESC')]
@@ -135,6 +153,6 @@ for name, fn in dict(forecast=forecast, drought=drought, reservoirs=reservoirs, 
     if only and name not in only: status[name] = old.get(name, {}); continue
     t = time.time()
     try: status[name] = dict(ok=True, updated=NOW.isoformat(timespec='minutes'), detail=fn())
-    except Exception as e: status[name] = dict(ok=False, updated=(old.get(name) or {}).get('updated') if (old.get(name) or {}).get('ok') else (old.get(name) or {}).get('last_good'), last_good=(old.get(name) or {}).get('last_good') or (old.get(name) or {}).get('updated'), error=(repr(e) + ' ' + traceback.format_exc(limit=-1)[-300:])[:900])
+    except Exception as e: status[name] = dict(ok=False, updated=(old.get(name) or {}).get('updated') if (old.get(name) or {}).get('ok') else (old.get(name) or {}).get('last_good'), last_good=(old.get(name) or {}).get('last_good') or (old.get(name) or {}).get('updated'), error=(repr(e) + ' ' + traceback.format_exc(limit=-1)[-300:])[:1800])
     print(name, round(time.time() - t), 's', status[name], flush=True)
 save('status', status)
