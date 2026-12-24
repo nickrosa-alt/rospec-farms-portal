@@ -119,13 +119,13 @@ export function hbars(rows, { fmt = num, mark, value = 'v', name = 'n', markName
   });
 }
 /** Lines over an ordered set of x labels. series: [{name,color,data:[..],dash}] */
-export function lines(xs, series, { fmt = num, h: H = 230, xl = String, every, label, zero = true } = {}) {
+export function lines(xs, series, { fmt = num, h: H = 230, xl = String, every, at, label, zero = true } = {}) {
   const box = h('div', { class: 'chart' }), tip = tipFor(box);
   return draw(box, w => {
     const vals = series.flatMap(s => s.data).filter(has), hi = Math.max(...vals, 0), lo = Math.min(...vals, zero ? 0 : Infinity), st = nice((hi - (zero ? Math.min(lo, 0) : lo)) / 4), y0 = Math.floor(lo / st) * st, y1 = Math.ceil(hi / st) * st || 1;
     const L = 52, R = 12, T = 10, B = 26, X = i => L + (xs.length < 2 ? .5 : i / (xs.length - 1)) * (w - L - R), Y = v => T + (1 - (v - y0) / (y1 - y0 || 1)) * (H - T - B), s = h('svg', { viewBox: `0 0 ${w} ${H}`, role: 'img', 'aria-label': label || series.map(x => x.name).join(', ') });
     for (let v = y0; v <= y1 + st / 9; v += st) s.append(h('line', { x1: L, x2: w - R, y1: Y(v), y2: Y(v), stroke: Math.abs(v) < st / 9 ? 'var(--ghost)' : 'var(--line-2)' }), h('text', { x: L - 8, y: Y(v) + 4, 'text-anchor': 'end' }, fmt(v)));
-    const step = every || Math.ceil(xs.length / Math.max(2, Math.floor((w - L) / 62))); xs.forEach((x, i) => { if (i % step === 0) s.append(h('text', { x: X(i), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === xs.length - 1 ? 'end' : 'middle' }, xl(x))); });
+    const step = every || Math.ceil(xs.length / Math.max(2, Math.floor((w - L) / 62))); xs.forEach((x, i) => { if (at ? at(x, i, w) : i % step === 0) s.append(h('text', { x: X(i), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === xs.length - 1 ? 'end' : 'middle' }, xl(x))); });
     for (const q of series) { let d = '', pen = false; q.data.forEach((v, i) => { if (!has(v)) { pen = false; return; } d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; }); s.append(h('path', { d, fill: 'none', stroke: q.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-dasharray': q.dash ? '5 4' : null })); if (xs.length <= 14) q.data.forEach((v, i) => has(v) && s.append(h('circle', { cx: X(i), cy: Y(v), r: 4, fill: q.color, stroke: '#fff', 'stroke-width': 2 }))); }
     const cross = h('line', { y1: T, y2: H - B, stroke: 'var(--ghost)', visibility: 'hidden' }); s.append(cross);
     s.addEventListener('pointermove', e => { const b = s.getBoundingClientRect(), px = (e.clientX - b.left) * w / b.width, i = Math.max(0, Math.min(xs.length - 1, Math.round((px - L) / (w - L - R) * (xs.length - 1)))); cross.setAttribute('x1', X(i)); cross.setAttribute('x2', X(i)); cross.setAttribute('visibility', 'visible'); tip.show(X(i), T + 40, h('b', xl(xs[i], true)), series.map(q => has(q.data[i]) && h('div', `${q.name}: ${fmt(q.data[i], true)}`))); });
