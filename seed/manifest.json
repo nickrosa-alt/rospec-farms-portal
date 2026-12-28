@@ -28,6 +28,13 @@
   ]
  },
  {
+  "table": "canopy_readings",
+  "rows": 3144,
+  "files": [
+   "canopy_readings.json"
+  ]
+ },
+ {
   "table": "handlers",
   "rows": 46,
   "files": [
@@ -130,6 +137,13 @@
   "rows": 6590,
   "files": [
    "work_order_items.json"
+  ]
+ },
+ {
+  "table": "weak_areas",
+  "rows": 12,
+  "files": [
+   "weak_areas.json"
   ]
  },
  {
