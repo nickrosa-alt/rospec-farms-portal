@@ -21,6 +21,13 @@
   ]
  },
  {
+  "table": "block_shapes",
+  "rows": 271,
+  "files": [
+   "block_shapes.json"
+  ]
+ },
+ {
   "table": "handlers",
   "rows": 46,
   "files": [
