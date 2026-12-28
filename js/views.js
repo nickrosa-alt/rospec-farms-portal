@@ -1,6 +1,7 @@
 // The pages. Each returns a DOM node; data comes from the reading views and report functions.
 import { h, put, num, usd, short, pct, date, month, change, sum, get, all, rpc, panel, table, empty, pick, wrap, hbars, lines, legend, needEditor, isEditor, user, insert, clearCache, toast, dialog, confirmBox, signInBox, store } from './core.js';
 import { live, alerts, normals, signals, forecastPanel, localPanel, yieldPanel, pricePanel, dieselPanel, inputPanel } from './public.js';
+import { weakPanel, areas } from './health.js';
 import { TABLES, grid, record, edit, refs, show } from './records.js';
 
 const TEAL = 'var(--teal)', GOLD = 'var(--gold)', BLUE = 'var(--blue)', GHOST = '#8093ab';
@@ -35,6 +36,7 @@ export async function manager({ year }) {
   const s = await span(year), [ry, py, bl, by, now, was, wo, pch, late] = await Promise.all([cropRows(year), get('v_block_yield', { crop_year: 'eq.' + (year - 1) }), get('v_blocks', { order: 'ranch,id' }), get('v_block_yield', { crop_year: 'eq.' + year }), rpc('ranch_results', { p_from: s.from, p_to: s.to }), rpc('ranch_results', { p_from: s.pf, p_to: s.pt }), get('v_work_orders', { status: 'eq.Planned', invoiced: 'is.true', select: 'id' }), get('chemical_purchases', { notes: 'ilike.*Check invoice*', select: 'id' }), get('v_ranch_yield', { crop_year: 'eq.' + year })]);
   const ac = sum(now, 'acres'), cost = r => (sum(r, 'farm_costs') + sum(r, 'overhead')) / ac, cmp = by.filter(b => ratio(b)), up = cmp.filter(b => ratio(b) >= 1), inp = sum(now, 'inputs'), net = sum(ry, 'net'), bnet = sum(ry.filter(r => r.bnet), 'bnet'), netB = sum(ry.filter(r => r.bnet), 'net');
   const worst = late.filter(r => ratio(r) && ratio(r) < .8).sort((a, b) => ratio(a) - ratio(b)), m = s.m, stage = by.some(b => b.stage === 'Forecast') ? 'Yields for this year are forecasts until final weights are in.' : 'Yields are final.';
+  const weak = ((await areas()) || []).filter(x => x.status === 'Open');
   const al = await Promise.race([alerts().catch(() => []), new Promise(z => setTimeout(z, 2500, []))]);
   return h('div', head(`${year} at a glance`, `${num(ac)} planted acres on ${now.length} ranches. Costs cover ${through(s)}. ${stage}`),
     five([['Cost per acre', usd(cost(now)), delta(cost(now), cost(was)), 'money'], ['Yield vs budget', cmp.length ? `${up.length} of ${cmp.length}` : '–', 'blocks at or above budget', 'harvest'], ['Crop revenue', short(net), bnet ? delta(netB, bnet, { word: 'budget where set' }) : 'net of handler charges', 'harvest'], ['Input spend', short(inp), delta(inp, sum(was, 'inputs')) || 'fertility, crop protection, herbicides', 'sprays'], ['Cash', short(m.cash), `${short(m.credit_line)} drawn on credit line`, 'money']]),
@@ -42,6 +44,7 @@ export async function manager({ year }) {
     h('div', { class: 'wide' }, panel('Yield by crop', null, link('harvest', 'Harvest detail'), cropTable(ry)),
       panel('Needs attention', null, null, h('ul', { class: 'todo' }, [
         ...al.slice(0, 2).map(a => h('li', link('outlook', `${a.tag}: ${a.list.length > 3 ? a.list.length + ' counties' : a.list.map(x => x.county).join(', ')}`), h('p', a.list[0].text + (a.list.length > 1 ? ` That is for ${a.list[0].county}.` : '')))),
+        weak.length > 0 && h('li', link('map?color=health', `${weak.length} weak areas inside blocks`), h('p', `${num(sum(weak, 'acres'))} acres well below the rest of their block in the newest crop health images (simulated).`)),
         wo.length && h('li', link('sprays?status=invoiced', `${num(wo.length)} work orders invoiced but still open`), h('p', 'The product has been billed. Mark the work done so spray records match.')),
         m.bills_late_count > 0 && h('li', link('money', `${num(m.bills_late_count)} bills past due`), h('p', `${usd(m.bills_late)} as of ${date(m.as_of)}.`)),
         ...worst.slice(0, 3).map(r => h('li', link('ranch/' + r.ranch_id, `${r.ranch} ${r.crop.toLowerCase()} at ${pct(100 * ratio(r))} of budget`), h('p', `${yd(r.yield_per_acre)} ${r.yield_unit} per acre against ${yd(r.budget_per_acre)} budgeted.`))),
@@ -63,9 +66,10 @@ export async function owner({ year }) {
 export async function field({ year }) {
   const [bl, st] = await Promise.all([get('v_blocks', { order: 'ranch,id' }), get('weather_stations', { order: 'name' })]); const fv = store.get('ranch') || ''; let rid = fv;
   const act = (t, s, key, d) => h('button', { onclick: () => edit(key, null, { defaults: { ...d, ...(rid ? { ranch_id: +rid } : {}) }, done: () => put(open, ...body()) }) }, t, h('span', s));
-  const open = h('div'), ranches = await refs('ranches');
+  const open = h('div'), ranches = await refs('ranches'), weakBox = r => { const el = h('div'); weakPanel(r).then(x => x && put(el, x)).catch(() => {}); return el; };
   const body = () => { const here = bl.filter(b => !rid || b.ranch_id === +rid), w = st.find(x => x.ranch_id === +rid) || (!rid && (st.find(x => x.name === 'Cottonwood Bend') || st[0])), at = ranches.find(x => x.id === +rid) || (w && ranches.find(x => x.id === w.ranch_id)); return [
     at && forecastPanel(at.county, at.state, [...new Set(bl.filter(b => b.ranch_id === at.id).map(b => b.crop))]),
+    weakBox(rid),
     rid && panel('Blocks', null, link('ranch/' + rid, 'Ranch page'), table([{ k: 'block_number', t: 'Block', f: (v, r) => link('block/' + r.id, v) }, { k: 'crop', t: 'Crop' }, { k: 'variety', t: 'Variety' }, { k: 'planted_acres', t: 'Acres', r: 1, f: v => num(v, 1) }, { k: 'irrigation', t: 'Irrigation' }, { k: 'well_name', t: 'Well' }], here)),
     panel('Open work orders', 'Newest due date first. Open one to see products and rates, or to mark it done.', link('sprays', 'All sprays'), grid('work_orders', { fixed: { status: 'eq.Planned', ...(rid ? { ranch_id: 'eq.' + rid } : {}) }, cols: ['due_date', ...(rid ? [] : ['ranch']), 'title', 'work_order_number', 'blocks'], search: false, filters: false, size: 8 })),
     w && panel(`Weather at ${w.name}`, null, link('weather/' + w.id, 'Weather detail'), wrap(async () => { const d = await get('weather_daily', { station_id: 'eq.' + w.id, order: 'reading_date.desc', limit: 7 }); return table([{ k: 'reading_date', t: 'Date', f: date }, { k: 'temp_max_f', t: 'High', r: 1, f: v => num(v) + '°' }, { k: 'temp_min_f', t: 'Low', r: 1, f: v => num(v) + '°' }, { k: 'rain_in', t: 'Rain (in)', r: 1, f: v => num(v, 2) }, { k: 'eto_in', t: 'ETo (in)', r: 1, f: v => num(v, 2) }], d); }))]; };
@@ -191,14 +195,20 @@ export async function records({ id }) {
   const g = Object.entries(TABLES).filter(([, t]) => !t.child).reduce((m, [k, t]) => { (m[t.g] ||= []).push([k, t]); return m; }, {});
   return h('div', head('Records', 'Every list in the database. Open one to search it, add to it, correct it, or download it.', isEditor && h('a', { class: 'btn', href: '#/setup' }, 'Demo data')), h('section', { class: 'panel' }, h('div', { class: 'tables' }, Object.entries(g).map(([n, l]) => h('div', h('h3', n), h('ul', l.map(([k, t]) => h('li', link('records/' + k, t.t)))))))));
 }
+const called = t => ({ block_shapes: 'block outlines', canopy_readings: 'crop health readings' }[t] || (TABLES[t] ? TABLES[t].t : t.replace(/_/g, ' ')).toLowerCase());
 export async function setup() {
   if (!isEditor) return h('div', head('Demo data', 'Load or reset everything in the portal.'), h('div', { class: 'panel' }, h('p', { style: 'margin-bottom:14px' }, user() ? 'This account isn’t an editor yet. Run database/02_add_editor.sql in Supabase with this email, then sign in again.' : 'Sign in as an editor to load or reset the demo data.'), !user() && h('button', { class: 'btn main', onclick: () => signInBox() }, 'Sign in')));
-  const n = (await get('ranches', { select: 'id' })).length, bar = h('progress', { max: 1, value: 0, hidden: true }), msg = h('p', { class: 'muted', role: 'status', style: 'margin:10px 0' }), b = h('button', { class: 'btn main', onclick: async () => {
+  const manifest = async () => (await fetch('seed/manifest.json', { cache: 'no-cache' })).json();
+  const loadAll = async list => { const total = sum(list, 'rows'); let done = 0;
+    for (const m of list) for (const f of m.files) { const r = await fetch('seed/' + f); if (!r.ok) throw new Error(`The file seed/${f} is missing from the website.`); const j = await r.json(); let i = 0; put(msg, `Loading ${called(m.table)}…`); while (i < j.rows.length) { let e = Math.min(i + 1000, j.rows.length); if (m.table === 'transaction_lines') while (e < j.rows.length && j.rows[e][1] === j.rows[e - 1][1]) e++; await insert(m.table, j.rows.slice(i, e).map(x => Object.fromEntries(j.columns.map((c, k) => [c, x[k]]))), true); done += e - i; i = e; bar.value = done / total; } }
+  };
+  const n = (await get('ranches', { select: 'id' })).length, gaps = n ? (await Promise.all((await manifest()).map(async m => ({ ...m, now: (await get(m.table, { select: 'id', limit: 1 })).length })))).filter(m => !m.now) : [], bar = h('progress', { max: 1, value: 0, hidden: true }), msg = h('p', { class: 'muted', role: 'status', style: 'margin:10px 0' }), b = h('button', { class: 'btn main', onclick: async () => {
     if (n && !await confirmBox('Reset to the original demo data?', 'This erases every change anyone has made in the portal, then reloads the original Rospec Farms data. It can’t be undone.', 'Erase and reload')) return;
     b.disabled = true; bar.hidden = false; const stop = e => { e.preventDefault(); }; addEventListener('beforeunload', stop);
-    try { const man = await (await fetch('seed/manifest.json')).json(), total = sum(man, 'rows'); let done = 0; await rpc('clear_demo_data');
-      for (const m of man) for (const f of m.files) { const r = await fetch('seed/' + f); if (!r.ok) throw new Error(`The file seed/${f} is missing from the website.`); const j = await r.json(); let i = 0; put(msg, `Loading ${TABLES[m.table].t.toLowerCase()}…`); while (i < j.rows.length) { let e = Math.min(i + 1000, j.rows.length); if (m.table === 'transaction_lines') while (e < j.rows.length && j.rows[e][1] === j.rows[e - 1][1]) e++; await insert(m.table, j.rows.slice(i, e).map(x => Object.fromEntries(j.columns.map((c, k) => [c, x[k]]))), true); done += e - i; i = e; bar.value = done / total; } }
+    try { const man = await manifest(), total = sum(man, 'rows'); await rpc('clear_demo_data');
+      await loadAll(man);
       await rpc('finish_load'); clearCache(); put(msg, `Loaded ${num(total)} rows.`); toast('Demo data is ready.'); setTimeout(() => { location.hash = '#/home'; }, 900); }
     catch (e) { put(msg, h('span', { class: 'down' }, `Stopped: ${e.message} Run it again to start over.`)); b.disabled = false; } finally { removeEventListener('beforeunload', stop); } } }, n ? 'Reset to original demo data' : 'Load demo data');
-  return h('div', head('Demo data', n ? 'Put everything back to the original Rospec Farms data, for example after a demo.' : 'The database is empty. Load the Rospec Farms data to get started.'), h('div', { class: 'panel' }, h('p', { style: 'margin-bottom:14px' }, 'About 291,000 rows. It takes a few minutes; keep this tab open until it finishes.'), b, bar, msg));
+  const add = gaps.length > 0 && h('button', { class: 'btn', onclick: async () => { add.disabled = b.disabled = true; bar.hidden = false; try { await loadAll(gaps); await rpc('finish_load'); clearCache(); toast('Loaded.'); dispatchEvent(new Event('rf-changed')); } catch (e) { put(msg, h('span', { class: 'down' }, `Stopped: ${e.message}`)); add.disabled = b.disabled = false; } } }, 'Load just these');
+  return h('div', head('Demo data', n ? 'Put everything back to the original Rospec Farms data, for example after a demo.' : 'The database is empty. Load the Rospec Farms data to get started.'), h('div', { class: 'panel' }, h('p', { style: 'margin-bottom:14px' }, 'About 294,000 rows. It takes a few minutes; keep this tab open until it finishes.'), b, bar, msg), add && h('div', { class: 'panel' }, h('h2', { style: 'margin-bottom:8px' }, 'New lists with nothing in them'), h('p', { style: 'margin-bottom:14px' }, `${gaps.map(m => called(m.table)).join(', ').replace(/^./, c => c.toUpperCase())}. Load their demo data without touching anything else.`), add));
 }
