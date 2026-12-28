@@ -64,6 +64,8 @@ export function rpc(fn, args = {}) { const k = 'rpc ' + fn + JSON.stringify(args
 // Every successful change announces itself; the shell then refreshes the page behind the form.
 const changed = x => { cache.clear(); dispatchEvent(new Event('rf-changed')); return x; };
 export async function insert(table, rows, quiet) { cache.clear(); const r = await call(table, { method: 'POST', body: JSON.stringify(rows), headers: { prefer: quiet ? 'return=minimal' : 'return=representation' } }); return quiet ? null : changed(r.data); }
+/** Adds rows, or replaces the ones that share the same key. */
+export async function upsert(table, rows, key) { return changed((await call(`${table}?on_conflict=${key}`, { method: 'POST', body: JSON.stringify(rows), headers: { prefer: 'resolution=merge-duplicates,return=representation' } })).data); }
 const one = r => { if (!r.data || !r.data.length) throw new Error('Nothing was changed. The record may be gone, or you may not be an editor.'); return r.data[0]; };
 export async function update(table, id, v) { return changed(one(await call(`${table}?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify(v), headers: { prefer: 'return=representation' } }))); }
 export async function remove(table, id) { return changed(one(await call(`${table}?id=eq.${id}`, { method: 'DELETE', headers: { prefer: 'return=representation' } }))); }

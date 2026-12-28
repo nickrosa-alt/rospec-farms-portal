@@ -1,0 +1,64 @@
+// Reading boundary files (GeoJSON, KML, KMZ, zipped shapefile), matching shapes to blocks, and measuring acres.
+import { h, put, num, dialog, toast, upsert, table } from './core.js';
+
+const rad = Math.PI / 180, R = 6371007.2, AC = 4046.8564224;
+const ringArea = r => { let t = 0; for (let i = 0; i < r.length - 1; i++) t += (r[i + 1][0] - r[i][0]) * rad * (2 + Math.sin(r[i][1] * rad) + Math.sin(r[i + 1][1] * rad)); return Math.abs(t * R * R / 2) / AC; };
+const polyArea = p => ringArea(p[0]) - p.slice(1).reduce((t, x) => t + ringArea(x), 0);
+export const acresOf = g => g.type === 'Polygon' ? polyArea(g.coordinates) : g.coordinates.reduce((t, p) => t + polyArea(p), 0);
+/** True when any two sides of an open list of corners cross. */
+export function crosses(p) { const n = p.length, o = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) { if (i === 0 && j === n - 1) continue; const a = p[i], b = p[i + 1], c = p[j], d = p[(j + 1) % n]; if (o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0) return true; } return false; }
+
+// ---- reading files ----
+const kids = (e, n) => [...e.getElementsByTagNameNS('*', n)];
+function fromKml(text) {
+  const x = new DOMParser().parseFromString(text, 'text/xml'); if (x.querySelector('parsererror')) throw new Error('This KML file couldn’t be read.');
+  const ring = e => { const c = e && kids(e, 'coordinates')[0]; return c ? c.textContent.trim().split(/\s+/).map(t => t.split(',').slice(0, 2).map(Number)) : null; };
+  return kids(x, 'Placemark').map(p => { const polys = kids(p, 'Polygon').map(g => [ring(kids(g, 'outerBoundaryIs')[0]), ...kids(g, 'innerBoundaryIs').map(ring)].filter(Boolean)).filter(g => g.length); if (!polys.length) return null; const pr = {}, nm = [...p.children].find(c => c.localName === 'name'); if (nm) pr.name = nm.textContent.trim(); kids(p, 'Data').forEach(d => { const v = kids(d, 'value')[0]; pr[d.getAttribute('name')] = v ? v.textContent.trim() : ''; }); kids(p, 'SimpleData').forEach(d => { pr[d.getAttribute('name')] = d.textContent.trim(); }); let f = p.parentElement; while (f && f.localName !== 'Folder') f = f.parentElement; const fn = f && [...f.children].find(c => c.localName === 'name'); if (fn) pr.folder = fn.textContent.trim(); return { type: 'Feature', properties: pr, geometry: polys.length > 1 ? { type: 'MultiPolygon', coordinates: polys } : { type: 'Polygon', coordinates: polys[0] } }; }).filter(Boolean);
+}
+// A KMZ is a zip with one KML inside; the browser can unpack it on its own.
+async function fromKmz(buf) {
+  const d = new DataView(buf); let e = buf.byteLength - 22; while (e >= 0 && d.getUint32(e, true) !== 0x06054b50) e--; if (e < 0) throw new Error('This KMZ file couldn’t be opened.');
+  let p = d.getUint32(e + 16, true); for (let i = d.getUint16(e + 10, true); i > 0; i--) { const method = d.getUint16(p + 10, true), size = d.getUint32(p + 20, true), nl = d.getUint16(p + 28, true), xl = d.getUint16(p + 30, true), cl = d.getUint16(p + 32, true), at = d.getUint32(p + 42, true), name = new TextDecoder().decode(new Uint8Array(buf, p + 46, nl)); if (/\.kml$/i.test(name)) { const s = at + 30 + d.getUint16(at + 26, true) + d.getUint16(at + 28, true), raw = new Blob([buf.slice(s, s + size)]); return fromKml(method === 0 ? await raw.text() : await new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()); } p += 46 + nl + xl + cl; }
+  throw new Error('There’s no KML inside this KMZ file.');
+}
+export async function readFile(file) {
+  if (file.size > 25e6) throw new Error('That file is over 25 MB. Export just the block boundaries and try again.'); const n = file.name.toLowerCase(); let f;
+  if (/\.kml$/.test(n)) f = fromKml(await file.text()); else if (/\.kmz$/.test(n)) f = await fromKmz(await file.arrayBuffer());
+  else if (/\.zip$/.test(n)) { let g; try { g = await (await import('../vendor/shp.mjs')).default(await file.arrayBuffer()); } catch { throw new Error('That zip couldn’t be read as a shapefile. It needs the .shp, .dbf, .shx and .prj files together.'); } f = (Array.isArray(g) ? g : [g]).flatMap(x => x.features || []); }
+  else if (/\.(geojson|json)$/.test(n)) { let g; try { g = JSON.parse(await file.text()); } catch { throw new Error('That file isn’t valid GeoJSON.'); } f = g.type === 'FeatureCollection' ? g.features : g.type === 'Feature' ? [g] : g.coordinates ? [{ type: 'Feature', properties: {}, geometry: g }] : []; }
+  else if (/\.(shp|dbf|shx|prj)$/.test(n)) throw new Error('A shapefile comes in several parts. Zip the .shp, .dbf, .shx and .prj files together and choose the zip.'); else throw new Error('Choose a zipped shapefile, KML, KMZ or GeoJSON file.');
+  const flat = (f || []).filter(x => x && x.geometry && /^(Multi)?Polygon$/.test(x.geometry.type)).map(x => ({ properties: x.properties || {}, geometry: clean(x.geometry) })).filter(x => x.geometry); if (!flat.length) throw new Error('No block shapes were found in that file. Lines and points can’t be used.');
+  for (const x of flat) for (const p of x.geometry.type === 'Polygon' ? x.geometry.coordinates[0] : x.geometry.coordinates[0][0]) if (!(Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90)) throw new Error('The coordinates in this file aren’t longitude and latitude. Export it again as WGS 84, or include the .prj file.'); return flat;
+}
+// Drops height values and repeats, closes open rings, and keeps about 4 inches of precision.
+function clean(g) { const ring = r => { const o = []; for (const p of r) { const q = [+(+p[0]).toFixed(6), +(+p[1]).toFixed(6)], l = o.at(-1); if (!l || l[0] !== q[0] || l[1] !== q[1]) o.push(q); } if (o.length > 1 && (o[0][0] !== o.at(-1)[0] || o[0][1] !== o.at(-1)[1])) o.push([...o[0]]); return o; }, poly = p => { const r = p.map(ring).filter(x => x.length >= 4); return r.length ? r : null; }; const c = (g.type === 'Polygon' ? [g.coordinates] : g.coordinates).map(poly).filter(Boolean); return c.length ? c.length > 1 ? { type: 'MultiPolygon', coordinates: c } : { type: 'Polygon', coordinates: c[0] } : null; }
+
+// ---- matching shapes to blocks ----
+const norm = v => String(v ?? '').toLowerCase().replace(/\b(block|blk|ranch|farm|field)s?\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\b0+(\d)/g, '$1');
+export function match(features, { blocks, ranches, rid }, blockField, ranchField) {
+  const R = new Map(ranches.map(r => [norm(r.name), r.id])), key = new Map(); for (const b of blocks) key.set(b.ranch_id + '|' + norm(b.block_number), b);
+  return features.map(f => { let r = rid; if (!r && ranchField) r = R.get(norm(f.properties[ranchField])); const raw = norm(f.properties[blockField]); let v = raw; if (!r) for (const [n, i] of R) if (v.startsWith(n + ' ')) { r = i; v = v.slice(n.length).trim(); break; } if (r) { const nm = norm(ranches.find(x => x.id === r).name); if (v.startsWith(nm + ' ')) v = v.slice(nm.length).trim(); } return r ? key.get(r + '|' + v) || null : null; });
+}
+export function guess(features, ctx) {
+  const fields = [...new Set(features.flatMap(f => Object.keys(f.properties)))]; let best = ['', '', 0]; const uniq = m => new Set(m.filter(Boolean).map(b => b.id)).size;
+  for (const b of fields) for (const r of ctx.rid ? [''] : ['', ...fields.filter(x => x !== b)]) { const n = uniq(match(features, ctx, b, r)); if (n > best[2]) best = [b, r, n]; } return { fields, block: best[0], ranch: best[1] };
+}
+
+export function importBox({ ranches, blocks, shapes, rid }) {
+  const body = h('div'), foot = h('div', { class: 'row' }), d = dialog('Import boundaries', body, foot, { sub: 'Shapefile (zipped), KML, KMZ or GeoJSON.' }), only = rid && ranches.find(r => r.id === rid);
+  const input = h('input', { type: 'file', accept: '.zip,.kml,.kmz,.geojson,.json', onchange: () => input.files[0] && open(input.files[0]) }), err = h('div'), scope = h('select', h('option', { value: '' }, 'All ranches (the file names each ranch)'), ranches.map(r => h('option', { value: r.id, selected: r.id === rid }, r.name)));
+  const first = () => { put(body, err, h('label', { class: 'field' }, 'Ranch', scope), h('label', { class: 'field', style: 'margin-top:14px' }, 'File', input), h('p', { class: 'muted small', style: 'margin-top:14px' }, 'Shapes are matched to your blocks by block number. You’ll see every match before anything is saved. Want to try it? ', h('a', { href: 'map/rospec-farms-blocks.geojson', download: '' }, 'Download the demo farm’s outlines'), '.')); put(foot, h('button', { class: 'btn', onclick: () => d.close() }, 'Cancel')); };
+  async function open(file) {
+    put(err); let feats; try { feats = await readFile(file); } catch (e) { put(err, h('p', { class: 'err' }, e.message)); input.value = ''; return; } if (feats.length > 5000) { put(err, h('p', { class: 'err' }, 'That file has over 5,000 shapes. Import one ranch at a time.')); return; }
+    const ctx = { blocks, ranches, rid: +scope.value || null }, g = guess(feats, ctx); let bf = g.block, rf = g.ranch, hits = [], busy = false; const acres = feats.map(f => acresOf(f.geometry)), pool = ctx.rid ? blocks.filter(b => b.ranch_id === ctx.rid) : blocks, nm = b => (ctx.rid ? '' : b.ranch + ', ') + 'block ' + b.block_number, list = h('div', { style: 'margin-top:16px' }), sumup = h('p', { style: 'margin-top:14px' });
+    const run = () => { hits = match(feats, ctx, bf, rf); show(); }, dupes = () => { const s = new Map(); hits.forEach(b => b && s.set(b.id, (s.get(b.id) || 0) + 1)); return s; };
+    const show = () => { const n = dupes(), twice = [...n.values()].filter(x => x > 1).length, ok = hits.filter(Boolean).length, over = [...n.keys()].filter(i => shapes.has(i)).length; put(sumup, h('b', `${ok} of ${feats.length} shapes matched.`), over ? ` ${over} will replace an outline you already have.` : '', twice ? h('span', { class: 'down' }, ` ${twice} ${twice === 1 ? 'block has' : 'blocks have'} more than one shape. Choose one for each.`) : '');
+      const odd = i => !hits[i] || n.get(hits[i].id) > 1 || Math.abs(acres[i] / (+hits[i].planted_acres || +hits[i].assessor_acres || acres[i]) - 1) > .1, idx = feats.map((_, i) => i).filter(i => feats.length <= 40 || odd(i)), cut = idx.slice(0, 80);
+      put(list, feats.length > 40 && h('p', { class: 'muted small', style: 'margin-bottom:8px' }, idx.length ? `Showing the ${num(cut.length)}${idx.length > cut.length ? ' of ' + num(idx.length) : ''} shapes to check: no match, or acres more than 10% off.` : 'Every shape matched and its acres are within 10% of your records.'), cut.length > 0 && table([{ k: 'n', t: 'In the file' }, { k: 'b', t: 'Block', f: (v, r) => h('select', { 'aria-label': 'Block for ' + r.n, onchange: e => { hits[r.i] = blocks.find(b => b.id === +e.target.value) || null; show(); } }, h('option', { value: '' }, 'Skip this shape'), pool.map(b => h('option', { value: b.id, selected: v && b.id === v.id }, nm(b)))) }, { k: 'a', t: 'Acres in file', r: 1, f: v => num(v, 1) }, { k: 'p', t: 'Acres on record', r: 1, f: (v, r) => v ? h('span', { class: Math.abs(r.a / v - 1) > .1 ? 'down' : null }, num(v, 1)) : '–' }], cut.map(i => ({ i, n: String(feats[i].properties[bf] ?? feats[i].properties.name ?? `Shape ${i + 1}`), b: hits[i], a: acres[i], p: hits[i] && (+hits[i].planted_acres || +hits[i].assessor_acres) }))));
+      put(foot, h('button', { class: 'btn', onclick: () => { input.value = ''; first(); } }, 'Choose another file'), h('button', { class: 'btn main', disabled: !ok || twice > 0 || busy, onclick: save }, busy ? 'Saving…' : `Save ${num(ok)} ${ok === 1 ? 'outline' : 'outlines'}`)); };
+    async function save() { if (busy) return; busy = true; show(); const rows = feats.map((f, i) => hits[i] && { block_id: hits[i].id, shape: f.geometry, acres: +acres[i].toFixed(2) || null, source: 'Imported' }).filter(Boolean).sort((a, b) => a.block_id - b.block_id); let n = 0; try { for (let i = 0; i < rows.length; i += 100) { await upsert('block_shapes', rows.slice(i, i + 100), 'block_id'); n += Math.min(100, rows.length - i); } d.close(); toast(`${num(n)} ${n === 1 ? 'outline' : 'outlines'} saved.`); } catch (e) { busy = false; show(); toast(n ? `${n} were saved, then it stopped: ${e.message}` : e.message); } }
+    const fieldPick = (t, v, f, none) => h('label', { class: 'field' }, t, h('select', { onchange: e => { f(e.target.value); run(); } }, none && h('option', { value: '' }, none), g.fields.map(x => h('option', { value: x, selected: x === v }, x))));
+    put(body, h('p', { class: 'muted small' }, `${file.name}: ${num(feats.length)} ${feats.length === 1 ? 'shape' : 'shapes'}${only && ctx.rid === rid ? ' for ' + only.name : ''}.`), g.fields.length > 0 && h('div', { class: 'row', style: 'margin-top:12px' }, fieldPick('Block number is in', bf, v => { bf = v; }), !ctx.rid && fieldPick('Ranch name is in', rf, v => { rf = v; }, 'Part of the block name')), sumup, list); run();
+  }
+  first();
+}
